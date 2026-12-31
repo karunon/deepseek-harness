@@ -16,9 +16,11 @@ With a key saved and the default endpoint, DeepSeek's models follow the list the
 
 ## Add a third-party provider
 
-Choose **Add model provider**. The card opens on **Third-party model provider**: pick a provider dsh ships with — the list shows provider ids such as `anthropic`, `openai`, `moonshotai` for Kimi, `zai` for GLM, `ollama-cloud` for Ollama Cloud, `akamai` for Akamai Inference, or `fireworks-nexus` for Fireworks Nexus — enter its API key, and save. The installed catalog, the routes this build bundles, or a route this build derives supplies the endpoint, protocol, and model list.
+Choose **Add model provider**. The card opens on **Third-party model provider**: pick a provider dsh ships with — the list shows provider ids such as `anthropic`, `openai`, `moonshotai` for Kimi, `zai` for GLM, `ollama-cloud` for Ollama Cloud, `akamai` for Akamai Inference, `routerplus` for RouterPlus, or `fireworks-nexus` for Fireworks Nexus — enter its API key, and save. The installed catalog, the routes this build bundles, or a route this build derives supplies the endpoint, protocol, and model list.
 
 **Fireworks Nexus** (`fireworks-nexus`) is a separate provider from `fireworks`. It uses the model ids and limits recorded from the Nexus model listing. Nexus Auto, selected DeepSeek aliases and 1017 snapshots, and spot- or flex-serving routers are omitted. Save the Nexus key under its own reference, `FIREWORKS_NEXUS_API_KEY`, so `fireworks` can keep `FIREWORKS_API_KEY`. The list is a build-time snapshot, not a live fetch.
+
+**RouterPlus** (`routerplus`) is bundled with the single model `deepseek/deepseek-v4.1-flash-1214`; the page stores its key as `ROUTERPLUS_API_KEY`. Add any other RouterPlus models as a custom provider using the OpenAI Chat Completions protocol and `https://api.routerplus.com/v1`.
 
 The authentication **?** explains saved-credential priority and environment fallbacks. Leave the key blank to use a saved credential or try the listed environment variables. A green hint identifies a detected environment variable. A yellow hint means no credential variable was detected; enter an API key or configure the listed variable. An unconfirmed hint means the status read failed. Detection does not validate the credential or test the connection. Provider-managed credential files, including AWS profiles and Google application-default credentials, are outside this check. Providers without native key authentication, such as `openai-codex`, show no key field unless the profile explicitly names a credential reference.
 

@@ -115,6 +115,83 @@ describe('bundled catalog', () => {
     ]) expect(listed.map(model => model.id)).not.toContain(retired)
   })
 
+  it('describes RouterPlus with its single bundled DeepSeek model and metadata', async () => {
+    const resolved = resolveProfiles({ routerplus: { apiKeyEnv: KEY_ENV } }).get('routerplus')!
+
+    expect(resolved.catalogError).toBeUndefined()
+    expect(resolved.modelErrors.size).toBe(0)
+    expect(resolved.displayName).toBe('RouterPlus')
+    expect(resolved.api).toBe('openai-completions')
+    expect(resolved.baseURL).toBe('https://api.routerplus.com/v1')
+    expect(resolved.piProvider?.id).toBe('routerplus')
+    const models = resolved.piProvider?.getModels() ?? []
+    expect(models.map(model => model.id)).toEqual(['deepseek/deepseek-v4.1-flash-1214'])
+    const model = models[0]!
+    expect(model).toMatchObject({
+      name: 'DeepSeek V4.1 Flash 1214',
+      baseUrl: 'https://api.routerplus.com/v1',
+      api: 'openai-completions',
+      contextWindow: 1_040_000,
+      maxTokens: 384_000,
+      input: ['text', 'image'],
+      reasoning: true,
+      cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+      thinkingLevelMap: {
+        off: 'none',
+        minimal: null,
+        low: 'low',
+        medium: null,
+        high: 'high',
+        xhigh: null,
+        max: 'max',
+      },
+      compat: {
+        maxTokensField: 'max_tokens',
+        requiresReasoningContentOnAssistantMessages: true,
+        supportsDeveloperRole: false,
+        supportsLongCacheRetention: false,
+        supportsReasoningEffort: true,
+        supportsStore: false,
+        supportsUsageInStreaming: true,
+        thinkingFormat: 'openai',
+      },
+    })
+
+    const ctx = await harness({ providers: { routerplus: { apiKeyEnv: KEY_ENV } } })
+    const info = await ctx.llm.resolveModelInfo('routerplus', 'deepseek/deepseek-v4.1-flash-1214')
+    expect(info.context?.contextWindow).toBe(1_040_000)
+    expect(info.inputModalities).toEqual(['text', 'image'])
+    expect(info.reasoning?.efforts.map(effort => effort.id)).toEqual(['off', 'low', 'high', 'max'])
+  })
+
+  it('lets configuration correct a bundled model wire compatibility', () => {
+    const resolved = resolveProfiles({
+      routerplus: {
+        apiKeyEnv: KEY_ENV,
+        models: [{
+          id: 'deepseek/deepseek-v4.1-flash-1214',
+          compat: { supportsDeveloperRole: true },
+        }],
+      },
+    }).get('routerplus')!
+    const model = resolved.piProvider?.getModels()[0]
+
+    expect(model).toMatchObject({
+      compat: {
+        supportsDeveloperRole: true,
+        supportsStore: false,
+        thinkingFormat: 'openai',
+      },
+    })
+  })
+
+  it('keeps an unrelated RouterPlus model out of the bundled listing', () => {
+    const resolved = resolveProfiles({ routerplus: { apiKeyEnv: KEY_ENV } }).get('routerplus')!
+
+    expect(resolved.piProvider?.getModels().map(model => model.id))
+      .not.toContain('deepseek/deepseek-v4.1-flash-1017')
+  })
+
   it('serves the bundled models with their real capacities instead of the route defaults', async () => {
     const ctx = await harness({ providers: { 'ollama-cloud': { apiKeyEnv: KEY_ENV } } })
     const models = await ctx.llm.listModels('ollama-cloud')

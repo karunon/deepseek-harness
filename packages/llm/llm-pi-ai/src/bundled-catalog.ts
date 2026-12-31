@@ -5,11 +5,11 @@
  * pi-ai's catalog is the authoritative answer for every provider it ships, and
  * a route it describes keeps using that answer. A provider pi-ai has never
  * heard of gets nothing from it, which leaves facts configuration cannot
- * recover on its own: the endpoint, each model's capacities, and its reasoning
- * levels. Without them such a route falls back to the adapter's generic
- * defaults — a context window that under-reports a much larger model, and no
- * reasoning levels at all — because a model listing reports neither, and
- * neither is a deployment's choice.
+ * recover on its own: the endpoint, each model's capacities, reasoning levels,
+ * prices, and wire-compatibility switches. Without them such a route falls back
+ * to the adapter's generic defaults — a context window that under-reports a
+ * much larger model, and no reasoning levels at all — because a model listing
+ * reports neither, and neither is a deployment's choice.
  *
  * This is catalog *data*, not a pi-ai `Provider`: nothing here is executed, and
  * no bundled route carries a login. It answers the same questions
@@ -23,7 +23,9 @@
  */
 
 import type { LlmModelBadge } from '@deepseek-ai/dsh-llm'
-import type { Api, Model, ModelCost, ModelThinkingLevel, ThinkingLevelMap } from '@earendil-works/pi-ai'
+import type { Api, Model, ModelCost, ModelThinkingLevel, ModelCostTier, ThinkingLevelMap } from '@earendil-works/pi-ai'
+import type { OpenAICompletionsCompat } from '@earendil-works/pi-ai/providers/compat-schema'
+import type { PiAiReasoningEfforts } from './catalog.ts'
 import type { PiAiPeakDay } from './peak.ts'
 
 /**
@@ -71,6 +73,23 @@ function reasoningLevels(supportsOff: boolean): ThinkingLevelMap {
 }
 
 /**
+ * The thinking-level map for a bundled model that declares its own selectable
+ * levels and wire spellings. Undeclared levels become `null` so pi-ai withholds
+ * them rather than falling back to its level-dependent default.
+ * @param efforts - offered levels and their wire spellings.
+ * @returns the map pi-ai's level selection and request rendering read.
+ */
+function reasoningLevelsFromEfforts(efforts: PiAiReasoningEfforts): ThinkingLevelMap {
+  const map: ThinkingLevelMap = {}
+  for (const level of REASONING_LEVELS) {
+    const wire = efforts[level]
+    if (wire === undefined) map[level] = null
+    else if (wire !== null) map[level] = wire
+  }
+  return map
+}
+
+/**
  * The published peak-pricing window of one bundled model, stated the way the
  * provider publishes it.
  */
@@ -83,6 +102,24 @@ export interface BundledPeakWindow {
   readonly timeZone: string
   /** Local weekdays the window applies to, counted from the day it starts. */
   readonly days: readonly PiAiPeakDay[]
+}
+
+/**
+ * Token prices for one bundled model, in US dollars per million tokens.
+ */
+export interface BundledCost {
+  /** Uncached prompt input price per million tokens. */
+  readonly input: number
+  /** Output price per million tokens. */
+  readonly output: number
+  /** Cached prompt input price per million tokens. */
+  readonly cacheRead: number
+  /** Prompt cache write price per million tokens. */
+  readonly cacheWrite: number
+  /** Image-output price per million tokens, when the provider bills images separately. */
+  readonly imageOutput?: number
+  /** Higher-volume rates selected when aggregate prompt tokens exceed each threshold. */
+  readonly tiers?: readonly ModelCostTier[]
 }
 
 /** One bundled model: the facts no endpoint reports about itself. */
@@ -113,6 +150,19 @@ export interface BundledModel {
   readonly reasoning: boolean
   /** Whether asking for `off` stops this model from reasoning; only meaningful when {@link reasoning}. */
   readonly supportsOff: boolean
+  /**
+   * Selectable reasoning efforts and their wire spellings. When present, it
+   * overrides the levels derived from {@link reasoning} and {@link supportsOff};
+   * omitted levels are withheld instead of offered.
+   */
+  readonly reasoningEfforts?: PiAiReasoningEfforts
+  /**
+   * Wire-compatibility switches the provider's gateway requires. Absent leaves
+   * pi-ai's own baseURL detection in effect.
+   */
+  readonly compat?: OpenAICompletionsCompat
+  /** Token prices used to price each call; absent reports no spend. */
+  readonly cost?: BundledCost
   /**
    * Peak-pricing window the provider bills this model at peak in. Absent when
    * the provider prices the model the same all day. A price policy is not a
@@ -236,8 +286,48 @@ const AKAMAI_INFERENCE: BundledProvider = {
   ],
 }
 
+/**
+ * RouterPlus.
+ *
+ * The gateway publishes the OpenAI-compatible endpoint bundled here. This
+ * bundle carries only the DeepSeek Flash snapshot selected from pi's local
+ * configuration, including the capacities, image input, pricing, reasoning
+ * levels, and compatibility switches that configuration records; the rest of
+ * the gateway's listing is not bundled and resolves from configuration like
+ * any hand-declared entry.
+ */
+const ROUTERPLUS: BundledProvider = {
+  id: 'routerplus',
+  name: 'RouterPlus',
+  baseURL: 'https://api.routerplus.com/v1',
+  api: 'openai-completions',
+  models: [
+    {
+      id: 'deepseek/deepseek-v4.1-flash-1214',
+      name: 'DeepSeek V4.1 Flash 1214',
+      contextWindow: 1_040_000,
+      maxTokens: 384_000,
+      input: ['text', 'image'],
+      reasoning: true,
+      supportsOff: true,
+      reasoningEfforts: { off: 'none', low: 'low', high: 'high', max: 'max' },
+      compat: {
+        maxTokensField: 'max_tokens',
+        requiresReasoningContentOnAssistantMessages: true,
+        supportsDeveloperRole: false,
+        supportsLongCacheRetention: false,
+        supportsReasoningEffort: true,
+        supportsStore: false,
+        supportsUsageInStreaming: true,
+        thinkingFormat: 'openai',
+      },
+      cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+    },
+  ],
+}
+
 /** Every bundled route. Configuration surfaces sort the merged catalog, so this order only fixes which routes exist. */
-export const BUNDLED_PROVIDERS: readonly BundledProvider[] = [OLLAMA_CLOUD, AKAMAI_INFERENCE]
+export const BUNDLED_PROVIDERS: readonly BundledProvider[] = [OLLAMA_CLOUD, AKAMAI_INFERENCE, ROUTERPLUS]
 
 /** Bundled routes by id. */
 const BY_ID: ReadonlyMap<string, BundledProvider> = new Map(BUNDLED_PROVIDERS.map(entry => [entry.id, entry]))
@@ -272,10 +362,27 @@ export function bundledProvider(provider: string): BundledProvider | undefined {
 }
 
 /**
- * The pricing stand-in for a bundled model. The harness reports no spend and
- * reads no rate, so this states the absence of a fact rather than a zero price.
+ * The pricing stand-in for a bundled model whose bundle states no prices. It
+ * states the absence of a fact rather than a zero price.
  */
 const NO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
+/**
+ * Copy one bundled price block so each materialized model owns its arrays.
+ * @param cost - bundled price block.
+ * @returns a fresh pi-ai cost descriptor.
+ */
+function bundledCost(cost: BundledCost | undefined): ModelCost {
+  if (cost === undefined) return NO_COST
+  return {
+    input: cost.input,
+    output: cost.output,
+    cacheRead: cost.cacheRead,
+    cacheWrite: cost.cacheWrite,
+    ...cost.imageOutput === undefined ? {} : { imageOutput: cost.imageOutput },
+    ...cost.tiers === undefined ? {} : { tiers: cost.tiers.map(tier => ({ ...tier })) },
+  }
+}
 
 /**
  * One bundled model as a pi-ai `Model` descriptor, shaped like the entries
@@ -288,6 +395,11 @@ const NO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
  * @returns the model descriptor.
  */
 export function bundledModel(provider: string, bundle: BundledProvider, entry: BundledModel): Model<Api> {
+  const thinkingLevelMap = entry.reasoning
+    ? entry.reasoningEfforts === undefined
+      ? reasoningLevels(entry.supportsOff)
+      : reasoningLevelsFromEfforts(entry.reasoningEfforts)
+    : undefined
   return {
     id: entry.id,
     name: entry.name,
@@ -295,9 +407,10 @@ export function bundledModel(provider: string, bundle: BundledProvider, entry: B
     provider,
     baseUrl: bundle.baseURL,
     reasoning: entry.reasoning,
-    ...entry.reasoning ? { thinkingLevelMap: reasoningLevels(entry.supportsOff) } : {},
+    ...thinkingLevelMap === undefined ? {} : { thinkingLevelMap },
     input: [...entry.input],
-    cost: NO_COST,
+    cost: bundledCost(entry.cost),
+    ...entry.compat === undefined ? {} : { compat: { ...entry.compat } },
     contextWindow: entry.contextWindow,
     maxTokens: entry.maxTokens,
   }
